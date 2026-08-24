@@ -1,4 +1,4 @@
-# Power-Platform-Copilot-Credit-Manager
+# Power Platform Copilot Credit Manager
 
 Power Platform Copilot Credit Manager is a sample PowerShell-based admin utility for viewing and updating Microsoft Copilot Studio Copilot Credits allocation across Power Platform environments.
 
