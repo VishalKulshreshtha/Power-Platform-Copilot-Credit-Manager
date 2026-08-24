@@ -68,7 +68,7 @@ Run:
 
 Dashboard preview:
 
-![Power Platform Copilot Credit Manager dashboard](docs/images/copilot-credit-manager-dashboard.png)
+![Power Platform Copilot Credit Manager dashboard](docs/images/copilot-credit-manager-dashboard-v2.png)
 
 The dashboard opens with these actions:
 
@@ -177,5 +177,6 @@ Connect-AzAccount -Tenant "<tenant-id-or-domain>"
 ## Repository hygiene
 
 Generated CSV files may contain tenant/environment information and should not be committed. See `.gitignore`.
+
 
 
