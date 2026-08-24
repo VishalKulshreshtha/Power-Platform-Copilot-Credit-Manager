@@ -42,7 +42,9 @@ $ApiVersion = "2024-10-01"
 $CurrencyType = "MCSMessages"
 $AllocationUri = "$ApiBaseUrl/licensing/allocationsByEnvironment?api-version=$ApiVersion"
 $script:AccessToken = $null
+$script:LicensingAccessToken = $null
 $script:GridTable = $null
+$script:TenantCreditOverview = $null
 
 function Ensure-RequiredModules {
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
@@ -88,6 +90,17 @@ function Get-PowerPlatformAccessToken {
     $tokenResponse = Get-AzAccessToken -ResourceUrl "https://api.powerplatform.com"
     $script:AccessToken = Convert-TokenToPlainText -Token $tokenResponse.Token
     return $script:AccessToken
+}
+
+function Get-LicensingAccessToken {
+    $context = Get-AzContext -ErrorAction SilentlyContinue
+    if ($null -eq $context) {
+        Connect-AzAccount | Out-Null
+    }
+
+    $tokenResponse = Get-AzAccessToken -ResourceUrl "https://licensing.powerplatform.microsoft.com"
+    $script:LicensingAccessToken = Convert-TokenToPlainText -Token $tokenResponse.Token
+    return $script:LicensingAccessToken
 }
 
 function Invoke-PowerPlatformApi {
@@ -146,6 +159,30 @@ function Invoke-PowerPlatformApi {
             throw "Power Platform API call failed. Status=$statusCode Method=$Method Uri=$Uri Response=$responseText"
         }
 
+        throw
+    }
+}
+
+function Invoke-LicensingApi {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string] $Uri
+    )
+
+    if ([string]::IsNullOrWhiteSpace($script:LicensingAccessToken)) {
+        [void](Get-LicensingAccessToken)
+    }
+
+    $headers = @{
+        Authorization = "Bearer $script:LicensingAccessToken"
+        Accept        = "application/json"
+    }
+
+    try {
+        return Invoke-RestMethod -Method GET -Uri $Uri -Headers $headers
+    }
+    catch {
+        $script:LicensingAccessToken = $null
         throw
     }
 }
@@ -248,6 +285,94 @@ function Get-Rule {
     }
 }
 
+function Get-NestedNumericValue {
+    param(
+        [Parameter(Mandatory = $false)]
+        [object] $InputObject,
+
+        [Parameter(Mandatory = $true)]
+        [string[]] $PropertyNames,
+
+        [Parameter(Mandatory = $false)]
+        [int] $Depth = 0
+    )
+
+    if ($null -eq $InputObject -or $InputObject -is [string] -or $Depth -gt 8) {
+        return $null
+    }
+
+    foreach ($property in @($InputObject.PSObject.Properties)) {
+        if ($property.Name -in $PropertyNames -and $null -ne $property.Value -and "$($property.Value)" -ne "") {
+            return [double](ConvertTo-Number $property.Value)
+        }
+    }
+
+    foreach ($property in @($InputObject.PSObject.Properties)) {
+        if ($null -eq $property.Value -or $property.Value -is [string]) {
+            continue
+        }
+
+        if ($property.Value -is [array]) {
+            foreach ($item in @($property.Value)) {
+                $nestedArrayValue = Get-NestedNumericValue -InputObject $item -PropertyNames $PropertyNames -Depth ($Depth + 1)
+                if ($null -ne $nestedArrayValue) {
+                    return $nestedArrayValue
+                }
+            }
+            continue
+        }
+
+        $nestedValue = Get-NestedNumericValue -InputObject $property.Value -PropertyNames $PropertyNames -Depth ($Depth + 1)
+        if ($null -ne $nestedValue) {
+            return $nestedValue
+        }
+    }
+
+    return $null
+}
+
+function Get-TenantCopilotCreditOverview {
+    param([scriptblock] $ProgressCallback)
+
+    $context = Get-AzContext -ErrorAction SilentlyContinue
+    if ($null -eq $context -or $null -eq $context.Tenant -or [string]::IsNullOrWhiteSpace($context.Tenant.Id)) {
+        return $null
+    }
+
+    $tenantId = $context.Tenant.Id
+    $uri = "https://licensing.powerplatform.microsoft.com/v2.0/tenants/$tenantId/entitlements/$CurrencyType"
+
+    try {
+        & $ProgressCallback "Reading tenant Copilot Credits overview..."
+        $response = Invoke-LicensingApi -Uri $uri
+
+        $purchased = Get-NestedNumericValue -InputObject $response -PropertyNames @("purchased", "purchasedQuantity", "prepaid", "total", "totalQuantity", "quantity")
+        $assigned = Get-NestedNumericValue -InputObject $response -PropertyNames @("assigned", "assignedQuantity", "allocated", "allocatedQuantity")
+        $consumed = Get-NestedNumericValue -InputObject $response -PropertyNames @("consumed", "consumedQuantity", "used", "usage")
+
+        $available = $null
+        $reportedAvailable = Get-NestedNumericValue -InputObject $response -PropertyNames @("available", "availableQuantity", "availableToAllocate", "availableToBeAllocated", "unallocated", "remaining")
+        if ($null -ne $reportedAvailable) {
+            $available = $reportedAvailable
+        }
+        elseif ($null -ne $purchased -and $null -ne $assigned) {
+            $available = $purchased - $assigned
+        }
+
+        return [pscustomobject]@{
+            Purchased = $purchased
+            Assigned  = $assigned
+            Consumed  = $consumed
+            Available = $available
+            Source    = $uri
+        }
+    }
+    catch {
+        & $ProgressCallback "Tenant Copilot Credits overview unavailable: $($_.Exception.Message)"
+        return $null
+    }
+}
+
 function Get-EnvironmentList {
     $queryUri = "$ApiBaseUrl/resourcequery/resources/query?api-version=$ApiVersion"
     $body = [ordered]@{
@@ -281,6 +406,7 @@ function Get-CopilotCreditRows {
 
     & $ProgressCallback "Reading environment list..."
     $environments = @(Get-EnvironmentList)
+    $script:TenantCreditOverview = Get-TenantCopilotCreditOverview -ProgressCallback $ProgressCallback
 
     & $ProgressCallback "Reading Copilot Credit allocations..."
     $allocationResponse = Invoke-PowerPlatformApi -Method GET -Uri $AllocationUri
@@ -701,7 +827,7 @@ function Show-CopilotCreditManager {
         $panel = New-Object System.Windows.Forms.Panel
         $panel.Left = $Left
         $panel.Top = 164
-        $panel.Width = 250
+        $panel.Width = 176
         $panel.Height = 76
         $panel.BackColor = $colorSurface
         $panel.BorderStyle = "FixedSingle"
@@ -728,9 +854,12 @@ function Show-CopilotCreditManager {
     }
 
     $statEnv = New-StatCard -Title "Environments" -Left 18
-    $statAllocated = New-StatCard -Title "Allocated Credits" -Left 284
-    $statConsumed = New-StatCard -Title "Consumed Credits" -Left 550
-    $statChanged = New-StatCard -Title "Pending Changes" -Left 816
+    $statPurchased = New-StatCard -Title "Purchased Credits" -Left 204
+    $statAssigned = New-StatCard -Title "Assigned Credits" -Left 390
+    $statAllocated = New-StatCard -Title "Desired Allocation" -Left 576
+    $statAvailable = New-StatCard -Title "Available Credits" -Left 762
+    $statConsumed = New-StatCard -Title "Consumed Credits" -Left 948
+    $statChanged = New-StatCard -Title "Pending Changes" -Left 1134
 
     $grid = New-Object System.Windows.Forms.DataGridView
     $grid.Left = 18
@@ -780,16 +909,29 @@ function Show-CopilotCreditManager {
     function Update-SummaryCards {
         if ($null -eq $script:GridTable) {
             $statEnv.Text = "-"
+            $statPurchased.Text = "-"
+            $statAssigned.Text = "-"
             $statAllocated.Text = "-"
+            $statAvailable.Text = "-"
             $statConsumed.Text = "-"
             $statChanged.Text = "-"
             return
         }
 
         $rows = @(Get-GridRows -Table $script:GridTable)
+        $currentAllocatedTotal = ($rows | Measure-Object -Property CurrentAllocatedCopilotCredits -Sum).Sum
+        $desiredAllocatedTotal = ($rows | Measure-Object -Property DesiredCopilotCredits -Sum).Sum
+        $environmentAvailableTotal = ($rows | Measure-Object -Property CurrentAvailableCopilotCredits -Sum).Sum
+        $consumedTotal = ($rows | Measure-Object -Property CurrentConsumedCopilotCredits -Sum).Sum
+        $tenantAvailable = if ($script:TenantCreditOverview -and $null -ne $script:TenantCreditOverview.Available) { [double]$script:TenantCreditOverview.Available } else { $null }
+        $purchasedTotal = if ($null -ne $tenantAvailable) { $currentAllocatedTotal + $tenantAvailable } else { $currentAllocatedTotal }
+
         $statEnv.Text = "$($rows.Count)"
-        $statAllocated.Text = "$(($rows | Measure-Object -Property DesiredCopilotCredits -Sum).Sum)"
-        $statConsumed.Text = "$(($rows | Measure-Object -Property CurrentConsumedCopilotCredits -Sum).Sum)"
+        $statPurchased.Text = "$purchasedTotal"
+        $statAssigned.Text = "$currentAllocatedTotal"
+        $statAllocated.Text = "$desiredAllocatedTotal"
+        $statAvailable.Text = if ($null -ne $tenantAvailable) { "$tenantAvailable" } else { "$environmentAvailableTotal" }
+        $statConsumed.Text = if ($script:TenantCreditOverview -and $null -ne $script:TenantCreditOverview.Consumed) { "$($script:TenantCreditOverview.Consumed)" } else { "$consumedTotal" }
         $statChanged.Text = "$(@($rows | Where-Object { Test-GridRowChanged -Row $_ }).Count)"
     }
 
