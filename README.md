@@ -54,6 +54,7 @@ The signed-in administrator account must be able to access:
 
 ```text
 https://api.powerplatform.com
+https://licensing.powerplatform.microsoft.com
 https://login.microsoftonline.com
 ```
 
@@ -79,6 +80,22 @@ The dashboard opens with these actions:
 | Import CSV | Loads a previously exported CSV. |
 
 Only changed rows are sent during **Set Data**.
+
+### Dashboard cards
+
+The GUI includes tenant and environment summary cards:
+
+| Card | Meaning |
+|---|---|
+| Environments | Number of Power Platform environments returned for the tenant. |
+| Purchased Credits | Total Copilot Credits capacity. This is calculated from assigned credits plus available credits when tenant overview data is available. |
+| Assigned Credits | Current Copilot Credits assigned to environments. |
+| Desired Allocation | Total of editable `DesiredCopilotCredits` values in the grid. This changes when the admin edits target allocation values. |
+| Available Credits | Tenant-level Copilot Credits available to allocate when returned by the licensing overview API. |
+| Consumed Credits | Current Copilot Credits consumed. |
+| Pending Changes | Number of environment rows where editable values have changed. |
+
+The **Purchased Credits**, **Assigned Credits**, **Available Credits**, and **Consumed Credits** cards use the Copilot Studio licensing overview API when available, which is the same licensing surface used by the Power Platform admin center Copilot Studio licenses page.
 
 ## Editable columns
 
@@ -160,4 +177,5 @@ Connect-AzAccount -Tenant "<tenant-id-or-domain>"
 ## Repository hygiene
 
 Generated CSV files may contain tenant/environment information and should not be committed. See `.gitignore`.
+
 
