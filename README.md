@@ -65,6 +65,10 @@ Run:
 .\PowerPlatformCopilotCreditManager.ps1
 ```
 
+Dashboard preview:
+
+![Power Platform Copilot Credit Manager dashboard](docs/images/copilot-credit-manager-dashboard.png)
+
 The dashboard opens with these actions:
 
 | Button | Action |
