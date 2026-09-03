@@ -63,7 +63,7 @@ https://login.microsoftonline.com
 Run:
 
 ```powershell
-.\PowerPlatformCopilotCreditManager.ps1
+.\PowerPlatformCopilotCreditManagerv3.ps1
 ```
 
 Dashboard preview:
